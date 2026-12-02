@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Periodic Ping</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    body { font-family: system-ui, sans-serif; margin: 0; background: #f5f5f5; color: #222; }
+    .container { max-width: 900px; margin: 2rem auto; padding: 0 1rem; }
+
+    h1 { font-size: 1.5rem; margin: 0 0 1rem; }
+    .brand { color: #555; font-weight: 600; }
+
+    /* Alert banner */
+    #alert-banner { display: none; }
+    #alert-banner.show {
+      display: block;
+      background: #dc3545;
+      color: #fff;
+      padding: 0.75rem 1rem;
+      margin-bottom: 1.5rem;
+      border-radius: 6px;
+      font-weight: 600;
+    }
+    #alert-banner .alert-title { font-size: 1.1rem; margin-bottom: 2px; }
+    #alert-banner ul { margin: 4px 0 0; padding-left: 1.2rem; }
+    #alert-banner li { margin: 2px 0; }
+
+    /* Add form */
+    .add-section { background: #fff; padding: 1rem; border-radius: 8px; margin-bottom: 1.5rem; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+    .add-section h2 { font-size: 1rem; margin: 0 0 .75rem; }
+    .add-row { display: flex; gap: .5rem; flex-wrap: wrap; }
+    .add-row input { flex: 1; min-width: 200px; padding: .5rem; border: 1px solid #ccc; border-radius: 6px; font-size: .9rem; }
+    .add-row button { padding: .5rem 1rem; background: #0d6efd; color: #fff; border: none; border-radius: 6px; cursor: pointer; font-size: .9rem; }
+    .add-row button:hover { background: #0b5ed7; }
+    .msg { font-size: .85rem; margin-top: .4rem; }
+    .msg.error { color: #dc3545; }
+
+    /* Target list */
+    .targets { display: flex; flex-direction: column; gap: .5rem; }
+    .target-card {
+      display: flex;
+      align-items: center;
+      gap: .75rem;
+      background: #fff;
+      padding: .7rem 1rem;
+      border-radius: 8px;
+      box-shadow: 0 1px 3px rgba(0,0,0,.08);
+    }
+    .status-dot {
+      width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0;
+    }
+    .status-dot.good { background: #198754; }
+    .status-dot.bad  { background: #dc3545; }
+    .status-dot.none { background: #6c757d; }
+
+    .target-url {
+      flex: 1; min-width: 0;
+      font-family: monospace; word-break: break-all;
+    }
+    .target-meta { color: #666; font-size: .8rem; }
+    .target-meta .label { color: #999; }
+
+    .remove-btn {
+      background: none; border: none; color: #dc3545;
+      cursor: pointer; font-size: .85rem; padding: 0;
+    }
+    .remove-btn:hover { text-decoration: underline; }
+
+    .empty { text-align: center; color: #888; padding: 2rem; }
+    .loading { text-align: center; color: #888; padding: 2rem; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1><span class="brand">Periodic Ping</span> — health check monitor</h1>
+
+    <div id="alert-banner">
+      <div class="alert-title">&#x26A0; Alerts</div>
+      <ul id="alert-list"></ul>
+    </div>
+
+    <div class="add-section">
+      <h2>Add endpoint</h2>
+      <div class="add-row">
+        <input type="url" id="url-input" placeholder="https://example.com/health" autocomplete="url">
+        <button id="add-btn">Add</button>
+      </div>
+      <div id="add-msg" class="msg"></div>
+    </div>
+
+    <div class="targets" id="target-list">
+      <div class="loading">Loading…</div>
+    </div>
+  </div>
+
+  <script>
+    const API = "/api/targets";
+
+    async function loadTargets() {
+      const list = document.getElementById("target-list");
+      try {
+        const res = await fetch(API);
+        const targets = await res.json();
+        renderTargets(targets);
+      } catch {
+        list.innerHTML = '<div class="empty">Failed to load targets.</div>';
+      }
+    }
+
+    function renderTargets(targets) {
+      const list = document.getElementById("target-list");
+      const banner = document.getElementById("alert-banner");
+      const alertList = document.getElementById("alert-list");
+
+      if (targets.length === 0) {
+        list.innerHTML = '<div class="empty">No endpoints added yet. Add one above!</div>';
+        banner.classList.remove("show");
+        return;
+      }
+
+      const failing = targets.filter(t => t.last_status !== null && t.last_status !== 200);
+
+      if (failing.length > 0) {
+        alertList.innerHTML = failing.map(t =>
+          `<li>${escapeHtml(t.url)} — returned <strong>${t.last_status === 0 ? "connection error" : t.last_status}</strong></li>`
+        ).join("");
+        banner.classList.add("show");
+      } else {
+        banner.classList.remove("show");
+      }
+
+      list.innerHTML = targets.map(t => {
+        const cls = t.last_status === null ? "none" : (t.last_status === 200 ? "good" : "bad");
+        const label = t.last_status === null ? "pending…" : (t.last_status === 0 ? "connection error" : t.last_status);
+        const last = t.last_checked ? timeAgo(t.last_checked) : "—";
+        return `<div class="target-card">
+          <span class="status-dot ${cls}"></span>
+          <span class="target-url">${escapeHtml(t.url)}</span>
+          <span class="target-meta">
+            <span class="label">status</span> ${label}
+            &middot; <span class="label">checked</span> ${last}
+          </span>
+          <button class="remove-btn" data-id="${t.id}" onclick="removeTarget(${t.id})">remove</button>
+        </div>`;
+      }).join("");
+    }
+
+    function escapeHtml(s) {
+      const d = document.createElement("div");
+      d.textContent = s;
+      return d.innerHTML;
+    }
+
+    function timeAgo(iso) {
+      const then = new Date(iso);
+      const sec = Math.floor((Date.now() - then.getTime()) / 1000);
+      if (sec < 5) return "just now";
+      if (sec < 60) return sec + "s ago";
+      const min = Math.floor(sec / 60);
+      if (min < 60) return min + "m ago";
+      return Math.floor(min / 60) + "h ago";
+    }
+
+    async function addTarget() {
+      const input = document.getElementById("url-input");
+      const msgEl = document.getElementById("add-msg");
+      const url = input.value.trim();
+      if (!url) { msgEl.textContent = "Enter a URL."; msgEl.className = "msg error"; return; }
+
+      try {
+        const res = await fetch(API, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url }),
+        });
+        if (res.ok) {
+          input.value = "";
+          msgEl.textContent = "";
+          msgEl.className = "msg";
+          await loadTargets();
+        } else {
+          const data = await res.json();
+          msgEl.textContent = data.error || "Failed to add.";
+          msgEl.className = "msg error";
+        }
+      } catch {
+        msgEl.textContent = "Network error.";
+        msgEl.className = "msg error";
+      }
+    }
+
+    async function removeTarget(id) {
+      try {
+        await fetch(`${API}/${id}`, { method: "DELETE" });
+        await loadTargets();
+      } catch { /* will re-trigger on next poll */ }
+    }
+
+    document.getElementById("add-btn").addEventListener("click", addTarget);
+    document.getElementById("url-input").addEventListener("keydown", e => { if (e.key === "Enter") addTarget(); });
+
+    loadTargets();
+    setInterval(loadTargets, 5000);
+  </script>
+</body>
+</html>
